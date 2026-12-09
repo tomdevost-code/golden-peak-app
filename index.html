@@ -468,6 +468,19 @@ tr:last-child td { border-bottom: none; }
         <div id="batchyield-report-output" style="margin-top:14px;"></div>
       </div>
 
+      <!-- Current Inventory (Health Canada) — one row per OPEN batch that still holds inventory, with
+           current plant count, wet harvested (gross), dry harvested (gross) and dry flower on hand. -->
+      <div class="card" style="margin-bottom:14px;">
+        <div class="section-label">Current Inventory (Health Canada)</div>
+        <p style="font-size:12px;color:var(--text2);line-height:1.5;margin:-4px 0 10px;">Every open batch currently holding inventory: plant count on hand, wet harvested weight (gross), dry harvested weight (gross post-drying), and dry flower on hand (net of sold, sampled-out and destroyed). Exports to Excel.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button class="btn-save" onclick="hcInvReport()" style="white-space:nowrap;background:var(--green);">Generate Report</button>
+          <button class="btn-secondary report-no-print" onclick="hcInvExportXLS()" style="white-space:nowrap;">Export Excel</button>
+          <button class="btn-secondary report-no-print" onclick="hcInvPrint()" style="white-space:nowrap;">Save as PDF / Print</button>
+        </div>
+        <div id="hcinv-report-output" style="margin-top:14px;"></div>
+      </div>
+
       <div class="rep-tabs">
         <button class="rep-tab active" onclick="switchRepTab('ec',this)">EC Log</button>
         <button class="rep-tab" onclick="switchRepTab('ro',this)">Runoff Log</button>
@@ -8632,6 +8645,25 @@ function renderEC(){populateReportBatchFilters();const data=filterRecs(ecRecs,'f
 function renderRO(){populateReportBatchFilters();const data=filterRecs(roRecs,'f-ro-room','f-ro-grower','f-ro-from','f-ro-to','f-ro-batch'),body=document.getElementById('ro-tbl-body');data.sort((a,b)=>(b.date||'').localeCompare(a.date||''));if(!data.length){body.innerHTML='<tr><td colspan="10"><div class="empty">No runoff entries yet.</div></td></tr>';statCards([],'ro-stat-cards');return;}const ecV=data.map(r=>r.avgEC).filter(v=>v!==null),alerts=data.filter(r=>r.ecAlert).length;statCards([{l:'Entries',v:data.length},{l:'Avg EC',v:ecV.length?(ecV.reduce((a,b)=>a+b,0)/ecV.length).toFixed(2):'-'},{l:'Alerts',v:alerts,s:alerts>0?'color:var(--red)':''}],'ro-stat-cards');body.innerHTML=data.map(r=>{const vs=r.variance!==null?(r.variance>=0?'+':'')+r.variance.toFixed(2):'-',vc=r.variance!==null&&r.variance>RO_VAR_ALERT?'hi':r.variance>=RO_VAR_LO&&r.variance<=RO_VAR_HI?'ok':'';return'<tr><td style="font-family:var(--mono);">'+r.date+'</td><td>'+roomDot(r.room)+'</td><td>'+stageLabel(r)+'</td><td><span class="tag">'+(r.grower||'-')+'</span></td><td style="color:var(--text3);font-family:var(--mono);">'+(r.batch||'-')+'</td><td style="font-family:var(--mono);">'+(r.inputEC!==null?r.inputEC.toFixed(2):'-')+'</td><td style="font-family:var(--mono);">'+(r.avgEC!==null?r.avgEC.toFixed(2):'-')+'</td><td><span class="'+vc+'" style="font-family:var(--mono);">'+vs+'</span></td><td>'+colorPHro(r.avgPH)+'</td><td style="max-width:120px;white-space:normal;font-size:11px;color:var(--text3);">'+(r.notes||'')+'</td></tr>';}).join('');}
 
 function dlCSV(rows,name){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'}));a.download=name;a.click();}
+// Excel export as SpreadsheetML 2003 (.xls XML) — opens natively in Excel with real typed cells (no
+// CSV import step). headers = string[]; rows = any[][]; colTypes = ('s'|'n')[] (per column; default 's').
+function _xlsEsc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function dlXLS(sheetName, headers, rows, colTypes, filename){
+  const cell=(v,type)=>{
+    if(type==='n'){ const num=(v===''||v==null||isNaN(v))?null:Number(v); return num===null ? '<Cell><Data ss:Type="String"></Data></Cell>' : '<Cell><Data ss:Type="Number">'+num+'</Data></Cell>'; }
+    return '<Cell><Data ss:Type="String">'+_xlsEsc(v)+'</Data></Cell>';
+  };
+  let xml='<?xml version="1.0"?>\n<?mso-application progid="Excel.Sheet"?>\n'
+    +'<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">'
+    +'<Styles><Style ss:ID="hdr"><Font ss:Bold="1"/><Interior ss:Color="#E8E8E8" ss:Pattern="Solid"/></Style></Styles>'
+    +'<Worksheet ss:Name="'+_xlsEsc(sheetName)+'"><Table>';
+  xml+='<Row>'+headers.map(h=>'<Cell ss:StyleID="hdr"><Data ss:Type="String">'+_xlsEsc(h)+'</Data></Cell>').join('')+'</Row>';
+  rows.forEach(r=>{ xml+='<Row>'+r.map((v,i)=>cell(v,(colTypes&&colTypes[i])||'s')).join('')+'</Row>'; });
+  xml+='</Table></Worksheet></Workbook>';
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([xml],{type:'application/vnd.ms-excel'}));
+  a.download=filename; a.click();
+}
 function exportEC(){const data=filterRecs(ecRecs,'f-ec-room','f-ec-grower','f-ec-from','f-ec-to');if(!data.length){toast('No data to export.');return;}dlCSV([['Date','Room','Stage','Day','Grower','Batch','Watering Type','Drip EC Avg','Drip pH Avg','Total ml/plant','Flow Meter L','Notes'],...data.map(r=>[r.date,r.room,r.stage||'',r.day||'',r.grower,r.batch,r.wtype||'',r.dripEc||'',r.dripPh||'',r.totalML||'',r.flow||'','"'+(r.notes||'').replace(/"/g,'""')+'"'])],'EC_Log_GoldenPeak.csv');}
 function exportRO(){const data=filterRecs(roRecs,'f-ro-room','f-ro-grower','f-ro-from','f-ro-to');if(!data.length){toast('No data to export.');return;}dlCSV([['Date','Room','Stage','Day','Grower','Batch','Input EC','Avg Runoff EC','EC Variance','Avg Runoff pH','Notes'],...data.map(r=>[r.date,r.room,r.stage||'',r.day||'',r.grower,r.batch,r.inputEC||'',r.avgEC||'',r.variance||'',r.avgPH||'','"'+(r.notes||'').replace(/"/g,'""')+'"'])],'Runoff_Log_GoldenPeak.csv');}
 
@@ -17214,6 +17246,11 @@ function sectionTable(title, headers, rows){
     + '  body.print-batchyield #batchyield-report-output * { visibility: visible !important; }'
     + '  body.print-batchyield #batchyield-report-output { position: absolute !important; inset: 0 !important; background: #fff !important; padding: 14px !important; max-width: 100% !important; max-height: none !important; overflow: visible !important; }'
     + '  body.print-batchyield #batchyield-report-output tr { page-break-inside: avoid; }'
+    + '  body.print-hcinv * { visibility: hidden !important; }'
+    + '  body.print-hcinv #hcinv-report-output,'
+    + '  body.print-hcinv #hcinv-report-output * { visibility: visible !important; }'
+    + '  body.print-hcinv #hcinv-report-output { position: absolute !important; inset: 0 !important; background: #fff !important; padding: 14px !important; max-width: 100% !important; max-height: none !important; overflow: visible !important; }'
+    + '  body.print-hcinv #hcinv-report-output tr { page-break-inside: avoid; }'
     + '  .report-no-print { display: none !important; }'
     + '}';
   document.head.appendChild(style);
@@ -17308,6 +17345,102 @@ function batchYieldPrint(){
   if(!el || !el.innerHTML.trim()) batchYieldReport();
   document.body.classList.add('print-batchyield');
   try{ window.print(); } finally { setTimeout(()=>document.body.classList.remove('print-batchyield'),100); }
+}
+
+// ── Current Inventory (Health Canada) report ─────────────────────────────────
+// One row per OPEN batch (any family) that still holds inventory — plants or harvested flower.
+//   Room(s)             — rooms currently holding plants (active rooms), falling back to the batch's
+//                         declared rooms for post-harvest batches whose plant count has gone to 0.
+//   Plants on hand      — calcBatchQty (canonical live plant count).
+//   Wet harvested (kg)  — gross: sum of harvestedWeights per room, falling back to harvest-bin nets.
+//   Dry harvested (kg)  — gross: batchRec.postDryingWeight, falling back to the sum of non-legacy post-dry nets.
+//   Dry flower on hand  — held post-dry (non-legacy, not destroyed/queued-for-destruction) minus lab
+//                         draws sent out minus dry-flower Sold weight. Clamped at 0.
+function _hcInvBatchRooms(b){
+  let rooms=[];
+  try{ if(typeof getActiveRooms==='function') rooms=getActiveRooms(b.batchId)||[]; }catch(_){}
+  if(!rooms.length && b.roomDistribution){ rooms=Object.keys(b.roomDistribution).filter(r=>(parseInt(b.roomDistribution[r])||0)>0); }
+  if(!rooms.length && Array.isArray(b.rooms)) rooms=b.rooms.slice();
+  return rooms.filter(Boolean);
+}
+function _hcInvRows(){
+  const rows=[];
+  batchRecs.forEach(b=>{
+    if(!b || b.type || !b.batchId) return;
+    if(isBatchClosedRec(b)) return; // open batches only
+    const plants=(typeof calcBatchQty==='function') ? (calcBatchQty(b.batchId)||0) : 0;
+    const hw=b.harvestedWeights||{};
+    let wetKg=Object.keys(hw).reduce((a,k)=>a+(parseFloat(hw[k])||0),0);
+    if(wetKg<=0) wetKg=harvestRecs.filter(h=>h.batch===b.batchId).reduce((a,h)=>a+(parseFloat(h.netWeight)||0),0);
+    const dryGross=(b.postDryingWeight!=null && parseFloat(b.postDryingWeight)>0)
+      ? parseFloat(b.postDryingWeight)
+      : postDryRecs.filter(p=>p.batch===b.batchId && !p.retLegacy).reduce((a,p)=>a+(parseFloat(p.netWeight)||0),0);
+    let held=0, drawn=0;
+    postDryRecs.forEach(p=>{
+      if(p.batch!==b.batchId || p.retLegacy) return;
+      if(p.retDestroyed || p.retWasted) return;
+      held += (parseFloat(p.netWeight)||0);
+      if(Array.isArray(p.labDraws)) drawn += p.labDraws.reduce((a,d)=>a+(parseFloat(d&&d.kg)||0),0);
+    });
+    const soldDry=batchTxRecs.filter(t=>t.batchId===b.batchId && t.txType==='Sold' && (t.saleStage||'')==='Dry').reduce((a,t)=>a+(parseFloat(t.weight)||0),0);
+    let dryOnHand=held-drawn-soldDry; if(dryOnHand<0) dryOnHand=0;
+    if(plants<=0 && wetKg<=0 && dryGross<=0 && dryOnHand<=0) return; // holds no inventory → skip
+    const fam=isMotherBatch(b.batchId)?'Mother':(isSeedsBatchId(b.batchId)?'Seeds':(isExperimentalBatch(b.batchId)?'Experimental':'Regular'));
+    rows.push({ batchId:b.batchId, cultivar:b.cultivar||'', family:fam, phase:(b.plantPhase||''),
+      rooms:_hcInvBatchRooms(b).join(', '), plants, wetKg, dryGross, dryOnHand });
+  });
+  rows.sort((a,b)=>String(a.batchId).localeCompare(String(b.batchId)));
+  return rows;
+}
+function hcInvReport(){
+  const el=document.getElementById('hcinv-report-output'); if(!el) return;
+  const rows=_hcInvRows();
+  if(!rows.length){ el.innerHTML='<div style="font-size:13px;color:var(--text3);padding:10px;">No open batches currently hold inventory.</div>'; return; }
+  const n3=v=>(Math.round((v||0)*1000)/1000).toFixed(3);
+  const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const tot={plants:0,wetKg:0,dryGross:0,dryOnHand:0};
+  rows.forEach(r=>{ tot.plants+=r.plants; tot.wetKg+=r.wetKg; tot.dryGross+=r.dryGross; tot.dryOnHand+=r.dryOnHand; });
+  const headCells=['Batch','Cultivar','Type','Phase','Room(s)','Plants on hand','Wet harvested (kg)','Dry harvested (kg)','Dry on hand (kg)'];
+  let html='<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">'+rows.length+' open batch'+(rows.length===1?'':'es')+' with inventory · generated '+localDate()+'</div>';
+  html+='<div style="overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-sm);background:#fff;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#f5f5f5;">'
+    +headCells.map((h,i)=>'<th style="padding:6px 8px;text-align:'+(i>=5?'right':'left')+';font-size:10px;color:var(--text3);font-family:var(--mono);text-transform:uppercase;border-bottom:1px solid var(--border);white-space:nowrap;">'+h+'</th>').join('')
+    +'</tr></thead><tbody>';
+  rows.forEach(r=>{
+    html+='<tr>'
+      +'<td style="padding:5px 8px;font-family:var(--mono);border-top:1px solid var(--bg2);">'+esc(r.batchId)+'</td>'
+      +'<td style="padding:5px 8px;border-top:1px solid var(--bg2);">'+esc(r.cultivar||'—')+'</td>'
+      +'<td style="padding:5px 8px;border-top:1px solid var(--bg2);color:var(--text3);">'+esc(r.family)+'</td>'
+      +'<td style="padding:5px 8px;border-top:1px solid var(--bg2);color:var(--text3);">'+esc(r.phase||'—')+'</td>'
+      +'<td style="padding:5px 8px;border-top:1px solid var(--bg2);">'+esc(r.rooms||'—')+'</td>'
+      +'<td style="padding:5px 8px;font-family:var(--mono);text-align:right;border-top:1px solid var(--bg2);">'+(r.plants||0)+'</td>'
+      +'<td style="padding:5px 8px;font-family:var(--mono);text-align:right;border-top:1px solid var(--bg2);">'+n3(r.wetKg)+'</td>'
+      +'<td style="padding:5px 8px;font-family:var(--mono);text-align:right;border-top:1px solid var(--bg2);">'+n3(r.dryGross)+'</td>'
+      +'<td style="padding:5px 8px;font-family:var(--mono);text-align:right;border-top:1px solid var(--bg2);font-weight:700;color:var(--green);">'+n3(r.dryOnHand)+'</td>'
+      +'</tr>';
+  });
+  html+='<tr style="background:#f5f5f5;font-weight:700;"><td style="padding:6px 8px;border-top:2px solid var(--border);">Total</td>'
+    +'<td style="border-top:2px solid var(--border);"></td><td style="border-top:2px solid var(--border);"></td><td style="border-top:2px solid var(--border);"></td><td style="border-top:2px solid var(--border);"></td>'
+    +'<td style="padding:6px 8px;font-family:var(--mono);text-align:right;border-top:2px solid var(--border);">'+tot.plants+'</td>'
+    +'<td style="padding:6px 8px;font-family:var(--mono);text-align:right;border-top:2px solid var(--border);">'+n3(tot.wetKg)+'</td>'
+    +'<td style="padding:6px 8px;font-family:var(--mono);text-align:right;border-top:2px solid var(--border);">'+n3(tot.dryGross)+'</td>'
+    +'<td style="padding:6px 8px;font-family:var(--mono);text-align:right;border-top:2px solid var(--border);">'+n3(tot.dryOnHand)+'</td></tr>';
+  html+='</tbody></table></div>';
+  el.innerHTML=html;
+}
+function hcInvExportXLS(){
+  const rows=_hcInvRows();
+  if(!rows.length){ toast('No open batches with inventory to export.'); return; }
+  const n3=v=>Math.round((v||0)*1000)/1000;
+  const headers=['Batch ID','Cultivar','Type','Phase','Room(s)','Plants on hand','Wet Harvested (kg)','Dry Harvested (kg)','Dry Flower on Hand (kg)'];
+  const colTypes=['s','s','s','s','s','n','n','n','n'];
+  const data=rows.map(r=>[r.batchId,r.cultivar,r.family,r.phase,r.rooms,r.plants,n3(r.wetKg),n3(r.dryGross),n3(r.dryOnHand)]);
+  dlXLS('Current Inventory', headers, data, colTypes, 'GoldenPeak_Current_Inventory_'+localDate()+'.xls');
+}
+function hcInvPrint(){
+  const el=document.getElementById('hcinv-report-output');
+  if(!el || !el.innerHTML.trim()) hcInvReport();
+  document.body.classList.add('print-hcinv');
+  try{ window.print(); } finally { setTimeout(()=>document.body.classList.remove('print-hcinv'),100); }
 }
 
 // ════════════════════════════════════════════════════════════════════════════════
