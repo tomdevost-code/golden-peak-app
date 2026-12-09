@@ -1584,18 +1584,28 @@ tr:last-child td { border-bottom: none; }
       <div class="section">
         <div class="section-label">Add Bin</div>
         <div class="card">
+          <!-- Container type: reusable bins carry a stored tare (auto-fill); pre-labeled bags
+               (used for the rare fresh-frozen harvest) carry their own printed tare, typed in. -->
+          <div style="display:flex;gap:6px;margin-bottom:10px;">
+            <button type="button" id="harvest-mode-bin" onclick="harvestSetContainerMode('bin')" style="flex:1;font-size:12px;font-family:var(--sans);padding:8px 6px;border-radius:var(--radius-sm);border:1px solid var(--green);background:var(--green);color:#fff;cursor:pointer;">Reusable bin (auto-tare)</button>
+            <button type="button" id="harvest-mode-bag" onclick="harvestSetContainerMode('bag')" style="flex:1;font-size:12px;font-family:var(--sans);padding:8px 6px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg2);color:var(--text2);cursor:pointer;">Pre-labeled bag (enter tare)</button>
+          </div>
           <div class="g2" style="margin-bottom:10px;">
-            <div class="field"><label>Bin Number</label>
+            <div class="field" id="harvest-bin-field"><label>Bin Number</label>
               <select id="harvest-bin-num" onchange="harvestBinChanged()">
                 <option value="">-- select bin --</option>
               </select>
             </div>
+            <div class="field" id="harvest-bag-field" style="display:none;"><label>Bag # <span style="font-size:10px;color:var(--text3);font-weight:400;">(auto)</span></label>
+              <input type="text" id="harvest-bag-num" readonly style="background:var(--bg2);color:var(--text2);cursor:default;font-weight:700;font-family:var(--mono);" value="Bag 1" />
+            </div>
             <div class="field"><label>Total Weight (kg)</label><input type="number" id="harvest-total" step="0.001" min="0" placeholder="0.000" onwheel="this.blur()" onkeydown="if(event.key==='ArrowUp'||event.key==='ArrowDown')event.preventDefault();" oninput="harvestNetCalc()" /></div>
           </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 12px;background:var(--bg2);border-radius:var(--radius-sm);margin-bottom:10px;">
+          <div id="harvest-tare-auto-wrap" style="display:flex;align-items:center;justify-content:space-between;padding:6px 12px;background:var(--bg2);border-radius:var(--radius-sm);margin-bottom:10px;">
             <div style="font-size:11px;color:var(--text3);font-family:var(--mono);text-transform:uppercase;letter-spacing:0.05em;">Tare (auto)</div>
             <div id="harvest-tare-display" style="font-size:14px;font-weight:700;font-family:var(--mono);color:var(--text2);">— kg</div>
           </div>
+          <div class="field" id="harvest-tare-bag-wrap" style="display:none;margin-bottom:10px;"><label>Tare Weight (kg) <span style="font-size:10px;color:var(--text3);font-weight:400;">— from the bag label</span></label><input type="number" id="harvest-tare-bag" step="0.001" min="0" placeholder="0.000" onwheel="this.blur()" onkeydown="if(event.key==='ArrowUp'||event.key==='ArrowDown')event.preventDefault();" oninput="harvestNetCalc()" /></div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--green-pale);border-radius:var(--radius-sm);margin-bottom:10px;">
             <div style="font-size:12px;color:var(--green);font-family:var(--mono);text-transform:uppercase;letter-spacing:0.05em;">Net Weight</div>
             <div id="harvest-net" style="font-size:18px;font-weight:700;font-family:var(--mono);color:var(--green);">— kg</div>
@@ -4935,6 +4945,57 @@ function harvestBinChanged(){
   }
   harvestNetCalc();
 }
+// Container mode: 'bin' = reusable bin with a stored tare (default); 'bag' = pre-labeled bag whose
+// tare is typed from the printed label (rare fresh-frozen harvest). Resets to 'bin' on batch/room change.
+let harvestContainerMode = 'bin';
+function harvestSetContainerMode(mode){
+  harvestContainerMode = (mode === 'bag') ? 'bag' : 'bin';
+  const isBag = harvestContainerMode === 'bag';
+  const on = (el,active)=>{ if(!el) return; el.style.background = active?'var(--green)':'var(--bg2)'; el.style.color = active?'#fff':'var(--text2)'; el.style.borderColor = active?'var(--green)':'var(--border)'; };
+  on(document.getElementById('harvest-mode-bin'), !isBag);
+  on(document.getElementById('harvest-mode-bag'), isBag);
+  const show = (id,vis)=>{ const e=document.getElementById(id); if(e) e.style.display = vis?'':'none'; };
+  show('harvest-bin-field', !isBag);
+  show('harvest-bag-field', isBag);
+  show('harvest-tare-auto-wrap', !isBag);
+  show('harvest-tare-bag-wrap', isBag);
+  if(isBag){ harvestUpdateBagNumber(); } else {
+    // leaving bag mode: clear the typed tare so a stale value can't carry over
+    const tb=document.getElementById('harvest-tare-bag'); if(tb) tb.value='';
+  }
+  harvestNetCalc();
+}
+// Next bag number for this batch/room = highest existing bag number + 1 (starts at Bag 1).
+function harvestNextBagNumber(batch, room){
+  if(!batch || !room) return 1;
+  let mx = 0;
+  harvestRecs.forEach(r=>{ if(r.batch===batch && r.room===room && harvestRecKind(r)==='bag'){ const n=parseInt(r.binNumber)||0; if(n>mx) mx=n; } });
+  return mx + 1;
+}
+function harvestUpdateBagNumber(){
+  const el = document.getElementById('harvest-bag-num'); if(!el) return;
+  // When editing an existing bag, keep its own number; otherwise show the next one.
+  if(harvestEditId != null){
+    const rec = harvestRecs.find(r=>String(r.id)===String(harvestEditId));
+    if(rec && harvestRecKind(rec)==='bag'){ el.value = 'Bag '+(rec.binNumber||1); return; }
+  }
+  const batch = (document.getElementById('harvest-batch-select')||{}).value||'';
+  const room = (document.getElementById('harvest-room')||{}).value||'';
+  el.value = 'Bag ' + harvestNextBagNumber(batch, room);
+}
+// Classify a saved record as a reusable bin or a pre-labeled bag. Uses the stored containerKind
+// when present (fresh local records); after a sync pull that field may be gone, so fall back to
+// inference: a number outside the reusable pool, or a tare that doesn't match that bin's stored
+// tare, means it's a bag.
+function harvestRecKind(r){
+  if(!r) return 'bin';
+  if(r.containerKind === 'bag' || r.containerKind === 'bin') return r.containerKind;
+  const n = parseInt(r.binNumber);
+  const bt = (n && BIN_TARES[n] != null) ? BIN_TARES[n] : null;
+  if(bt == null) return 'bag';
+  if(Math.abs((parseFloat(r.tareWeight)||0) - bt) > 0.0005) return 'bag';
+  return 'bin';
+}
 function harvestPopulateBatches(){
   // Source: batchRecs in Flower OR Drying phase that still have at least one unharvested flower room.
   // Multi-day harvest is common: first room harvested → batch in Drying, but other flower rooms
@@ -5051,12 +5112,19 @@ function harvestSetupChanged(){
     autoSelectIfSingle('harvest-room');
   }
   harvestRenderBins();
+  // Default back to reusable-bin mode whenever the batch/room changes (fresh-frozen is the exception).
+  if(harvestEditId == null && typeof harvestSetContainerMode === 'function') harvestSetContainerMode('bin');
   // Refresh the Disposition dropdown — mom batches get a different option set than regular batches.
   if(typeof harvestSyncDispositionOptions === 'function') harvestSyncDispositionOptions();
 }
 function harvestNetCalc(){
-  const k = parseInt(document.getElementById('harvest-bin-num').value);
-  const t = (k && BIN_TARES[k]) ? BIN_TARES[k] : 0;
+  let t = 0;
+  if(harvestContainerMode === 'bag'){
+    t = parseFloat((document.getElementById('harvest-tare-bag')||{}).value)||0;
+  } else {
+    const k = parseInt(document.getElementById('harvest-bin-num').value);
+    t = (k && BIN_TARES[k]) ? BIN_TARES[k] : 0;
+  }
   const total = parseFloat(document.getElementById('harvest-total').value)||0;
   const net = total - t;
   const el = document.getElementById('harvest-net');
@@ -5113,7 +5181,7 @@ function harvestRenderBins(){
     html += '<tr style="border-bottom:1px solid var(--bg2);">';
     html += '<td style="padding:6px 8px;font-family:var(--mono);">'+(bins.length-i)+'</td>';
     html += '<td style="padding:6px 8px;font-family:var(--mono);">'+b.date+'</td>';
-    html += '<td style="padding:6px 8px;font-family:var(--mono);">'+(b.binNumber!=null?b.binNumber:'—')+'</td>';
+    html += '<td style="padding:6px 8px;font-family:var(--mono);">'+(b.binNumber!=null?((harvestRecKind(b)==='bag'?'Bag ':'Bin ')+b.binNumber):'—')+'</td>';
     html += '<td style="padding:6px 8px;font-family:var(--mono);">'+(b.tareWeight||0).toFixed(3)+'</td>';
     html += '<td style="padding:6px 8px;font-family:var(--mono);">'+(b.totalWeight||0).toFixed(3)+'</td>';
     html += '<td style="padding:6px 8px;font-family:var(--mono);font-weight:700;color:var(--green);">'+(b.netWeight||0).toFixed(3)+'</td>';
@@ -5132,6 +5200,7 @@ let harvestEditId = null;
 function harvestEditCancel(){
   harvestEditId = null;
   const btn = document.getElementById('harvest-btn'); if(btn) btn.textContent = 'Save Bin';
+  if(typeof harvestSetContainerMode === 'function') harvestSetContainerMode('bin');
 }
 function harvestEditStart(id){
   const rec = harvestRecs.find(r => String(r.id) === String(id));
@@ -5146,12 +5215,20 @@ function harvestEditStart(id){
   }
   const gEl = document.getElementById('harvest-grower'); if(gEl) gEl.value = rec.grower || '';
   const dEl = document.getElementById('harvest-date'); if(dEl && rec.date) dEl.value = rec.date;
-  const binEl = document.getElementById('harvest-bin-num');
-  if(binEl){
-    if(rec.binNumber != null && !Array.from(binEl.options).some(o => String(o.value) === String(rec.binNumber))){ const opt=document.createElement('option'); opt.value=rec.binNumber; opt.textContent=rec.binNumber; binEl.appendChild(opt); }
-    binEl.value = (rec.binNumber != null ? rec.binNumber : '');
+  const _editKind = harvestRecKind(rec);
+  if(_editKind === 'bag'){
+    if(typeof harvestSetContainerMode === 'function') harvestSetContainerMode('bag');
+    const bagNumEl = document.getElementById('harvest-bag-num'); if(bagNumEl) bagNumEl.value = 'Bag '+(rec.binNumber!=null?rec.binNumber:1);
+    const tbEl = document.getElementById('harvest-tare-bag'); if(tbEl) tbEl.value = (rec.tareWeight != null ? rec.tareWeight : '');
+  } else {
+    if(typeof harvestSetContainerMode === 'function') harvestSetContainerMode('bin');
+    const binEl = document.getElementById('harvest-bin-num');
+    if(binEl){
+      if(rec.binNumber != null && !Array.from(binEl.options).some(o => String(o.value) === String(rec.binNumber))){ const opt=document.createElement('option'); opt.value=rec.binNumber; opt.textContent=rec.binNumber; binEl.appendChild(opt); }
+      binEl.value = (rec.binNumber != null ? rec.binNumber : '');
+    }
+    if(typeof harvestBinChanged === 'function'){ try { harvestBinChanged(); } catch(_){} }
   }
-  if(typeof harvestBinChanged === 'function'){ try { harvestBinChanged(); } catch(_){} }
   const tEl = document.getElementById('harvest-total'); if(tEl) tEl.value = (rec.totalWeight != null ? rec.totalWeight : '');
   const nEl = document.getElementById('harvest-notes'); if(nEl) nEl.value = rec.notes || '';
   if(typeof harvestNetCalc === 'function'){ try { harvestNetCalc(); } catch(_){} }
@@ -5441,41 +5518,58 @@ async function harvestSave(){
     return;
   }
   const date = document.getElementById('harvest-date').value || localDate();
-  const binNumber = parseInt(document.getElementById('harvest-bin-num').value);
-  const tareWeight = (binNumber && BIN_TARES[binNumber]) ? BIN_TARES[binNumber] : 0;
+  const _isBag = harvestContainerMode === 'bag';
+  const _hEditing = harvestEditId != null;
+  let binNumber, tareWeight, containerKind;
+  if(_isBag){
+    containerKind = 'bag';
+    tareWeight = parseFloat((document.getElementById('harvest-tare-bag')||{}).value);
+    // Editing a bag keeps its own number; a new bag takes the next number for this batch/room.
+    if(_hEditing){ const _er = harvestRecs.find(r=>String(r.id)===String(harvestEditId)); binNumber = (_er && _er.binNumber!=null) ? _er.binNumber : harvestNextBagNumber(batch, room); }
+    else { binNumber = harvestNextBagNumber(batch, room); }
+  } else {
+    containerKind = 'bin';
+    binNumber = parseInt(document.getElementById('harvest-bin-num').value);
+    tareWeight = (binNumber && BIN_TARES[binNumber]) ? BIN_TARES[binNumber] : 0;
+  }
   const totalWeight = parseFloat(document.getElementById('harvest-total').value);
   const notes = document.getElementById('harvest-notes').value.trim();
   if(!grower){ toast('Please select a grower.'); return; }
   if(!batch){ toast('Please select a batch.'); return; }
   if(!room){ toast('Please select a room.'); return; }
-  if(!binNumber || !tareWeight){ toast('Please select a bin number.'); return; }
+  if(_isBag){
+    if(isNaN(tareWeight) || tareWeight <= 0){ toast('Enter the tare weight from the bag label.'); return; }
+  } else {
+    if(!binNumber || !tareWeight){ toast('Please select a bin number.'); return; }
+  }
   if(!totalWeight || totalWeight <= 0){ toast('Enter a valid total weight.'); return; }
   const netWeight = totalWeight - tareWeight;
-  if(netWeight <= 0){ toast('Total weight must exceed bin tare ('+tareWeight.toFixed(3)+' kg).',4500); return; }
-  const _hEditing = harvestEditId != null;
+  if(netWeight <= 0){ toast('Total weight must exceed '+(_isBag?'bag':'bin')+' tare ('+tareWeight.toFixed(3)+' kg).',4500); return; }
   let rec;
   if(_hEditing){
     rec = harvestRecs.find(r => String(r.id) === String(harvestEditId));
     if(!rec){ toast('The bin being edited was not found.'); harvestEditId=null; return; }
-    Object.assign(rec, { date, grower, batch, room, binNumber, tareWeight, totalWeight, netWeight: Math.round(netWeight*1000)/1000, notes, synced:false });
+    Object.assign(rec, { date, grower, batch, room, binNumber, tareWeight, totalWeight, netWeight: Math.round(netWeight*1000)/1000, notes, containerKind, synced:false });
     lsSet('gp-harvest', harvestRecs);
     harvestEditId = null;
     const _hb = document.getElementById('harvest-btn'); if(_hb) _hb.textContent = 'Save Bin';
   } else {
-    rec = { id: Date.now(), date, grower, batch, room, binNumber, tareWeight, totalWeight, netWeight: Math.round(netWeight*1000)/1000, notes, createdAt: new Date().toISOString(), synced: false };
+    rec = { id: Date.now(), date, grower, batch, room, binNumber, tareWeight, totalWeight, netWeight: Math.round(netWeight*1000)/1000, notes, containerKind, createdAt: new Date().toISOString(), synced: false };
     harvestRecs.unshift(rec);
     lsSet('gp-harvest', harvestRecs);
   }
-  // Clear only the bin entry fields — keep grower/batch/room for the next bin
+  // Clear only the entry fields — keep grower/batch/room for the next container
   document.getElementById('harvest-bin-num').value = '';
   document.getElementById('harvest-total').value = '';
   document.getElementById('harvest-notes').value = '';
+  const _tb = document.getElementById('harvest-tare-bag'); if(_tb) _tb.value = '';
   const _td = document.getElementById('harvest-tare-display');
   if(_td){ _td.textContent = '— kg'; _td.style.color = 'var(--text2)'; }
+  if(_isBag) harvestUpdateBagNumber();
   harvestNetCalc();
   harvestRenderBins();
   updatePendingBadge();
-  toast((_hEditing?'Bin updated (net ':'Bin saved (net ')+rec.netWeight.toFixed(3)+' kg)');
+  toast((_hEditing?(_isBag?'Bag updated (net ':'Bin updated (net '):(_isBag?'Bag saved (net ':'Bin saved (net '))+rec.netWeight.toFixed(3)+' kg)');
   // Sync to the cloud
   if(cfg.harvestTbl && cfg.token && cfg.base){
     setSyncPill('ing','Syncing...');
