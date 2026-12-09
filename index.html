@@ -16385,6 +16385,9 @@ function _hppSoldWeight(batch){ return _hppSoldRows(batch).reduce((s,r)=>s+r.net
 function _bolIsFreshBatch(batch){
   return batchTxRecs.some(t => t.batchId===batch && t.txType==='Sold' && (t.saleStage||'')==='Fresh');
 }
+// Fresh-frozen batches carry a "-FF" suffix on their Batch ID / Lot on generated BOL & COM documents
+// (the stored record keeps the real Batch ID — the suffix is applied only at render time).
+function _ffSuffix(batch){ return _bolIsFreshBatch(batch) ? '-FF' : ''; }
 // BOL line items: dried-flower batches use their Sold Post-Drying containers; fresh/fresh-frozen
 // batches (no post-dry) use their Harvest Log bins, tagged "Fresh Frozen".
 function _bolRows(batch){
@@ -16510,7 +16513,7 @@ function _bolRenderDoc(x){
   const total=(x.totalKg!=null?x.totalKg:rows.reduce((s,r)=>s+(parseFloat(r.net)||0),0));
   let body='';
   rows.forEach(r=>{ body+='<tr>'
-    +'<td style="border:1px solid #000;padding:3px 5px;">'+_hppEsc(x.batch)+'</td>'
+    +'<td style="border:1px solid #000;padding:3px 5px;">'+_hppEsc((x.batch||'')+_ffSuffix(x.batch))+'</td>'
     +'<td style="border:1px solid #000;padding:3px 5px;">'+_hppEsc(x.description)+'</td>'
     +'<td style="border:1px solid #000;padding:3px 5px;text-align:center;">'+_hppEsc(r.type||x.grade)+'</td>'
     +'<td style="border:1px solid #000;padding:3px 5px;text-align:center;">'+_hppEsc(r.cid)+'</td>'
@@ -16624,7 +16627,7 @@ function _comRenderDoc(x){
     +'<table style="width:100%;border-collapse:collapse;">'
     +_comRow('Strain Name', x.strain)
     +_comRow('Dosage Form', x.dosageForm)
-    +_comRow('Lot', x.lot||x.batch)
+    +_comRow('Lot', (x.lot||x.batch||'')+_ffSuffix(x.batch))
     +_comRow('Harvest Date', x.harvestDate)
     +_comRow('Package Date', x.packageDate)
     +_comRow('Release Quantity', x.releaseQty)
