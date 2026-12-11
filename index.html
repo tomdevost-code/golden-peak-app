@@ -5404,7 +5404,21 @@ async function harvestComplete(){
   // always advance the batch to Drying on first harvest event; if all rooms end up sold as fresh,
   // the batch can be advanced to Delivered manually since no post-dry will occur.
   let _phaseChanged = false;
-  if(batchRec.plantPhase === 'Flower'){
+  if(_isFreshSale){
+    // Fresh / fresh-frozen sale skips drying ENTIRELY — the material leaves the facility wet, so the
+    // batch must NEVER enter the Drying phase. Once every flower room has been harvested-and-sold,
+    // move straight to Delivered (it's gone); while other rooms remain, keep it in Flower.
+    if(!batchRec.harvestDate) batchRec.harvestDate = localDate();
+    const _remainingFresh = (batchRec.rooms||[]).filter(r => r !== 'Veg')
+      .filter(r => !batchRec.completedHarvests.includes(r) && ((batchRec.roomDistribution && batchRec.roomDistribution[r]) || 0) > 0);
+    if(_remainingFresh.length === 0 && batchRec.plantPhase !== 'Delivered'){
+      const prevPhase = batchRec.plantPhase;
+      batchRec.plantPhase = 'Delivered';
+      if(!batchRec.deliveredDate) batchRec.deliveredDate = localDate();
+      _phaseChanged = true;
+      recordPhaseChangeTx(batch, prevPhase, 'Delivered');
+    }
+  } else if(batchRec.plantPhase === 'Flower'){
     const prevPhase = batchRec.plantPhase;
     batchRec.plantPhase = 'Drying';
     if(!batchRec.harvestDate) batchRec.harvestDate = localDate();
