@@ -17504,7 +17504,10 @@ function sanclPopulateBatchOptions(){
   const eligible = batchRecs.filter(b => {
     if(!b || b.type) return false;
     if(isBatchClosedRec && isBatchClosedRec(b)) return false;
-    if(isBatchDeliveredOrSold(b)) return false;
+    // NOTE: delivered / sold batches are intentionally still eligible here. Room, tool and drying
+    // cleaning happens AFTER the plants leave (post-harvest / post-ship), so a batch that's been
+    // sold or delivered — e.g. a fresh-frozen batch shipped to a processor — must remain selectable
+    // for its cleaning records. Only CLOSED batches drop off (the batch is fully wrapped up).
     // Drying template: regular batches only (no mother / S / X).
     if(_multi && (isMotherBatch(b.batchId) || isSeedsBatchId(b.batchId) || isExperimentalBatch(b.batchId))) return false;
     if(filter.anyBatch) return true;
@@ -18054,7 +18057,9 @@ function santoolEnter(){
   const sel = document.getElementById('santool-batch');
   if(sel){
     const cur = sel.value;
-    const eligible = batchRecs.filter(b => b && !b.type && !(typeof isBatchClosedRec==='function' && isBatchClosedRec(b)) && !isBatchDeliveredOrSold(b))
+    // Delivered / sold batches stay eligible — tool cleaning happens after harvest / shipping (e.g. a
+    // fresh-frozen batch sold to a processor). Only closed batches drop off.
+    const eligible = batchRecs.filter(b => b && !b.type && !(typeof isBatchClosedRec==='function' && isBatchClosedRec(b)))
                               .sort(batchCreatedCmp);
     sel.innerHTML = '<option value="">-- no batch --</option>' +
       eligible.map(b => '<option value="'+b.batchId+'"'+(b.batchId===cur?' selected':'')+'>'+b.batchId+(b.cultivar?' – '+b.cultivar:'')+'</option>').join('');
