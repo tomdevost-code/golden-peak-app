@@ -7062,7 +7062,7 @@ function populateBatchDropdowns(){
   }
   // Apply the per-select Moms toggle on top of the phase-based lists. Default
   // (button OFF) HIDES mom batches; pressing the button switches to moms ONLY.
-  const _ecFinal    = ecList.filter(b => !isMotherBatch(b.batchId));   // EC never shows mom batches (or closed — already excluded)
+  const _ecFinal    = ecList.filter(b => !isMotherBatch(b.batchId) && !isExperimentalBatch(b.batchId));   // EC never shows mom or X- (experimental) batches (or closed — already excluded)
   const _roFinal    = roList.filter(b => momsOnlyFilter('ro-batch-select')       ?  isMotherBatch(b.batchId) : !isMotherBatch(b.batchId));
   const _wasteFinal = wasteList.filter(b => momsOnlyFilter('waste-batch-select') ?  isMotherBatch(b.batchId) : !isMotherBatch(b.batchId));
   fillFormSelect('ec-batch-select','-- select batch --',_ecFinal);
