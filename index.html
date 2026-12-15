@@ -15950,6 +15950,11 @@ function summaryRenderHistory(batchId){
   // grower can see the current cohort split at a glance. The per-row tx phase is captured
   // in the Notes column anyway via the tx text and the per-tx phase tagging.
   const _historyBatchRec = batchRecs.find(r => r.batchId === batchId && !r.type);
+  // Fresh-frozen batches (sold fresh, Sale Stage = Fresh) never go through drying — their flower is
+  // frozen, not dried. Historical transactions were stamped "Drying" (the old harvest flow routed
+  // fresh sales through Drying), so display "Frozen" in place of "Drying" for these batches.
+  const _isFreshFrozenHistory = txs.some(t => t.txType === 'Sold' && (t.saleStage||'') === 'Fresh');
+  const _ffFix = s => (_isFreshFrozenHistory && s != null) ? String(s).replace(/Drying/g, 'Frozen') : s;
   const _isMomHistory = _historyBatchRec && isMotherBatch(batchId);
   let _momPhaseLabel = '';
   if(_isMomHistory){
@@ -16001,7 +16006,7 @@ function summaryRenderHistory(batchId){
     // Phase cell: for mom batches with plants in multiple phase buckets, show the full
     // distribution ("Veg (19) / Flower (4)") on every row. Falls back to the per-tx phase
     // stamp for non-moms and for single-phase moms.
-    const _phaseCell = _momPhaseLabel || (t.plantPhase || '—');
+    const _phaseCell = _momPhaseLabel || _ffFix(t.plantPhase || '—');
     const _txIdArg = "'" + String(t.id).replace(/\\/g,'\\\\').replace(/'/g,"\\'") + "'";
     return '<tr style="border-bottom:1px solid var(--bg2);">'+
       '<td style="padding:6px 8px;font-family:var(--mono);">'+t.date+'</td>'+
@@ -16009,7 +16014,7 @@ function summaryRenderHistory(batchId){
       '<td style="padding:6px 8px;font-size:11px;color:var(--green);font-weight:600;">'+_phaseCell+'</td>'+
       '<td style="padding:6px 8px;text-align:right;font-family:var(--mono);font-weight:700;color:'+qtyColor+';">'+qtyDisplay+'</td>'+
       '<td style="padding:6px 8px;text-align:right;font-family:var(--mono);font-weight:600;">'+t.runningQty+'</td>'+
-      '<td style="padding:6px 8px;font-size:11px;color:var(--text3);max-width:120px;white-space:normal;">'+(t.notes||'')+'</td>'+
+      '<td style="padding:6px 8px;font-size:11px;color:var(--text3);max-width:120px;white-space:normal;">'+_ffFix(t.notes||'')+'</td>'+
       (TX_EDITING_ENABLED ? ('<td style="padding:6px 8px;text-align:center;white-space:nowrap;">'+
         '<button type="button" onclick="summaryTxEditQty('+_txIdArg+')" title="Correct the quantity on this transaction" style="font-size:11px;padding:3px 8px;margin-right:4px;border:1px solid var(--border);background:var(--bg2);border-radius:var(--radius-sm);cursor:pointer;color:var(--text2);">Edit Qty</button>'+
         '<button type="button" onclick="summaryTxEditPhase('+_txIdArg+')" title="Correct which phase this transaction counts in (Veg/Clone vs Flower for CTLS)" style="font-size:11px;padding:3px 8px;margin-right:4px;border:1px solid var(--border);background:var(--bg2);border-radius:var(--radius-sm);cursor:pointer;color:var(--text2);">Phase</button>'+
