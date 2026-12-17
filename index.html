@@ -481,6 +481,21 @@ tr:last-child td { border-bottom: none; }
         <div id="hcinv-report-output" style="margin-top:14px;"></div>
       </div>
 
+      <!-- Cleaning Logs by Batch — the Batch Room Cleaning Log + Tool Cleaning Log for one batch. -->
+      <div class="card" style="margin-bottom:14px;">
+        <div class="section-label">Cleaning Logs by Batch</div>
+        <p style="font-size:12px;color:var(--text2);line-height:1.5;margin:-4px 0 10px;">All sanitation records for one batch — room cleaning tasks and tool cleanings. Pick a batch, then view, export to Excel, or print.</p>
+        <div class="field" style="margin-bottom:10px;max-width:320px;"><label>Batch</label>
+          <select id="cleanlog-report-batch" onchange="cleanReport()"><option value="">-- select batch --</option></select>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button class="btn-save" onclick="cleanReport()" style="white-space:nowrap;background:var(--green);">Generate Report</button>
+          <button class="btn-secondary report-no-print" onclick="cleanReportExportXLS()" style="white-space:nowrap;">Export Excel</button>
+          <button class="btn-secondary report-no-print" onclick="cleanReportPrint()" style="white-space:nowrap;">Save as PDF / Print</button>
+        </div>
+        <div id="cleanlog-report-output" style="margin-top:14px;"></div>
+      </div>
+
       <div class="rep-tabs">
         <button class="rep-tab active" onclick="switchRepTab('ec',this)">EC Log</button>
         <button class="rep-tab" onclick="switchRepTab('ro',this)">Runoff Log</button>
@@ -7077,6 +7092,8 @@ function populateBatchDropdowns(){
   // Flow Meter batch dropdown (EC page card) — handled separately
   if(typeof flowPopulateBatches === 'function') flowPopulateBatches();
   if(typeof flabPopulateBatches === 'function') flabPopulateBatches();
+  // Cleaning Logs by Batch report — batch picker sourced from batches with cleaning records
+  if(typeof cleanReportPopulate === 'function') cleanReportPopulate();
   // Auto-pick if only one batch exists
   autoSelectIfSingle('ec-batch-select');
   autoSelectIfSingle('ro-batch-select');
@@ -8674,6 +8691,26 @@ function dlXLS(sheetName, headers, rows, colTypes, filename){
   xml+='<Row>'+headers.map(h=>'<Cell ss:StyleID="hdr"><Data ss:Type="String">'+_xlsEsc(h)+'</Data></Cell>').join('')+'</Row>';
   rows.forEach(r=>{ xml+='<Row>'+r.map((v,i)=>cell(v,(colTypes&&colTypes[i])||'s')).join('')+'</Row>'; });
   xml+='</Table></Worksheet></Workbook>';
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([xml],{type:'application/vnd.ms-excel'}));
+  a.download=filename; a.click();
+}
+// Multi-worksheet Excel export. sheets = [{name, headers:string[], rows:any[][], colTypes:('s'|'n')[]}].
+function dlXLSSheets(sheets, filename){
+  const cell=(v,type)=>{
+    if(type==='n'){ const num=(v===''||v==null||isNaN(v))?null:Number(v); return num===null ? '<Cell><Data ss:Type="String"></Data></Cell>' : '<Cell><Data ss:Type="Number">'+num+'</Data></Cell>'; }
+    return '<Cell><Data ss:Type="String">'+_xlsEsc(v)+'</Data></Cell>';
+  };
+  let xml='<?xml version="1.0"?>\n<?mso-application progid="Excel.Sheet"?>\n'
+    +'<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">'
+    +'<Styles><Style ss:ID="hdr"><Font ss:Bold="1"/><Interior ss:Color="#E8E8E8" ss:Pattern="Solid"/></Style></Styles>';
+  (sheets||[]).forEach(sh=>{
+    xml+='<Worksheet ss:Name="'+_xlsEsc(sh.name||'Sheet')+'"><Table>';
+    xml+='<Row>'+(sh.headers||[]).map(h=>'<Cell ss:StyleID="hdr"><Data ss:Type="String">'+_xlsEsc(h)+'</Data></Cell>').join('')+'</Row>';
+    (sh.rows||[]).forEach(r=>{ xml+='<Row>'+r.map((v,i)=>cell(v,(sh.colTypes&&sh.colTypes[i])||'s')).join('')+'</Row>'; });
+    xml+='</Table></Worksheet>';
+  });
+  xml+='</Workbook>';
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([xml],{type:'application/vnd.ms-excel'}));
   a.download=filename; a.click();
@@ -17270,6 +17307,11 @@ function sectionTable(title, headers, rows){
     + '  body.print-hcinv #hcinv-report-output * { visibility: visible !important; }'
     + '  body.print-hcinv #hcinv-report-output { position: absolute !important; inset: 0 !important; background: #fff !important; padding: 14px !important; max-width: 100% !important; max-height: none !important; overflow: visible !important; }'
     + '  body.print-hcinv #hcinv-report-output tr { page-break-inside: avoid; }'
+    + '  body.print-cleanlog * { visibility: hidden !important; }'
+    + '  body.print-cleanlog #cleanlog-report-output,'
+    + '  body.print-cleanlog #cleanlog-report-output * { visibility: visible !important; }'
+    + '  body.print-cleanlog #cleanlog-report-output { position: absolute !important; inset: 0 !important; background: #fff !important; padding: 14px !important; max-width: 100% !important; max-height: none !important; overflow: visible !important; }'
+    + '  body.print-cleanlog #cleanlog-report-output tr { page-break-inside: avoid; }'
     + '  .report-no-print { display: none !important; }'
     + '}';
   document.head.appendChild(style);
@@ -17460,6 +17502,70 @@ function hcInvPrint(){
   if(!el || !el.innerHTML.trim()) hcInvReport();
   document.body.classList.add('print-hcinv');
   try{ window.print(); } finally { setTimeout(()=>document.body.classList.remove('print-hcinv'),100); }
+}
+
+// ── Cleaning Logs by Batch report ────────────────────────────────────────────
+// Batch Room Cleaning Log + Tool Cleaning Log for one batch. Batch dropdown is sourced from the
+// batch IDs that actually have cleaning records (room or tool), so only relevant batches appear.
+function cleanReportPopulate(){
+  const sel=document.getElementById('cleanlog-report-batch'); if(!sel) return;
+  const cur=sel.value;
+  const set={};
+  sanCleanRecs.forEach(r=>{ if(r && r.batch) set[r.batch]=true; });
+  sanToolRecs.forEach(r=>{ if(r && r.batch) set[r.batch]=true; });
+  const list=Object.keys(set).sort();
+  sel.innerHTML='<option value="">-- select batch --</option>'+list.map(b=>'<option value="'+b+'"'+(b===cur?' selected':'')+'>'+b+'</option>').join('');
+  sel.value=cur;
+}
+function _cleanReportData(batchId){
+  const bidLc=(batchId||'').toString().toLowerCase();
+  const dd=rs=>(typeof _dedupRecs==='function')?_dedupRecs(rs):rs;
+  const cleans=dd(sanCleanRecs.filter(r=>((r.batch||'').toString().toLowerCase())===bidLc))
+    .sort((a,c)=>(a.date||'').localeCompare(c.date||'')||(a.id||0)-(c.id||0));
+  const tools=dd(sanToolRecs.filter(r=>((r.batch||'').toString().toLowerCase())===bidLc))
+    .sort((a,c)=>(a.date||'').localeCompare(c.date||'')||(a.id||0)-(c.id||0));
+  return {cleans, tools};
+}
+function cleanReport(){
+  const el=document.getElementById('cleanlog-report-output'); if(!el) return;
+  const batch=(document.getElementById('cleanlog-report-batch')||{}).value||'';
+  if(!batch){ el.innerHTML='<div style="font-size:13px;color:var(--text3);padding:10px;">Pick a batch to view its cleaning logs.</div>'; return; }
+  const {cleans,tools}=_cleanReportData(batch);
+  const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const tbl=(title,headCells,rows)=>{
+    let h='<div style="font-size:12px;font-weight:700;color:var(--text2);margin:14px 0 6px;">'+esc(title)+'</div>';
+    if(!rows.length){ return h+'<div style="font-size:12px;color:var(--text3);padding:4px 2px;">No records.</div>'; }
+    h+='<div style="overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-sm);background:#fff;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#f5f5f5;">'
+      +headCells.map(x=>'<th style="padding:6px 8px;text-align:left;font-size:10px;color:var(--text3);font-family:var(--mono);text-transform:uppercase;border-bottom:1px solid var(--border);white-space:nowrap;">'+esc(x)+'</th>').join('')+'</tr></thead><tbody>';
+    rows.forEach(r=>{ h+='<tr>'+r.map(c=>'<td style="padding:5px 8px;border-top:1px solid var(--bg2);">'+esc(c)+'</td>').join('')+'</tr>'; });
+    h+='</tbody></table></div>';
+    return h;
+  };
+  let html='<div style="font-size:12px;color:var(--text3);margin-bottom:4px;">Cleaning logs for <b style="color:var(--text);font-family:var(--mono);">'+esc(batch)+'</b> · generated '+localDate()+'</div>';
+  html+=tbl('Batch Room Cleaning Log ('+cleans.length+')',
+    ['Date','Template','Room','Task','Grower','Notes'],
+    cleans.map(r=>[r.date||'—',r.template||'—',r.room||'—',r.task||'—',r.grower||'—',r.notes||'']));
+  html+=tbl('Tool Cleaning Log ('+tools.length+')',
+    ['Date','Tool','Cleaned','Sanitized','Grower','Notes'],
+    tools.map(r=>[r.date||'—',r.tool||'—',r.cleaned?'✓':'—',r.sanitized?'✓':'—',r.grower||'—',r.notes||'']));
+  el.innerHTML=html;
+}
+function cleanReportExportXLS(){
+  const batch=(document.getElementById('cleanlog-report-batch')||{}).value||'';
+  if(!batch){ toast('Pick a batch first.'); return; }
+  const {cleans,tools}=_cleanReportData(batch);
+  if(!cleans.length && !tools.length){ toast('No cleaning records for '+batch+'.'); return; }
+  const roomSheet={ name:'Room Cleaning', headers:['Date','Template','Room','Task','Grower','Notes'], colTypes:['s','s','s','s','s','s'],
+    rows:cleans.map(r=>[r.date||'',r.template||'',r.room||'',r.task||'',r.grower||'',r.notes||'']) };
+  const toolSheet={ name:'Tool Cleaning', headers:['Date','Tool','Cleaned','Sanitized','Grower','Notes'], colTypes:['s','s','s','s','s','s'],
+    rows:tools.map(r=>[r.date||'',r.tool||'',r.cleaned?'Yes':'No',r.sanitized?'Yes':'No',r.grower||'',r.notes||'']) };
+  dlXLSSheets([roomSheet,toolSheet], 'GoldenPeak_Cleaning_Logs_'+batch+'_'+localDate()+'.xls');
+}
+function cleanReportPrint(){
+  const el=document.getElementById('cleanlog-report-output');
+  if(!el || !el.innerHTML.trim()) cleanReport();
+  document.body.classList.add('print-cleanlog');
+  try{ window.print(); } finally { setTimeout(()=>document.body.classList.remove('print-cleanlog'),100); }
 }
 
 // ════════════════════════════════════════════════════════════════════════════════
