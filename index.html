@@ -15064,17 +15064,27 @@ async function summaryUpdateBatch(){
   // each tracking its own plant count. No exclusivity guard on save.
   const status = document.getElementById('summary-status').value;
   const closedDate = status==='Closed' ? document.getElementById('summary-closed-date').value : '';
-  // Guard: a batch can only be Closed once BOTH Quality Assurance logs have at least one record
-  // for it — a Scale Check AND a Flower Moisture reading. Applies only on the Open -> Closed change.
+  // Guard: a batch can only be Closed once it has the required close-out records:
+  //   • Quality Assurance — a Scale Check AND a Flower Moisture reading, and
+  //   • Sanitation        — a Batch Room Cleaning AND a Tool Cleaning record for the batch.
+  // Applies only on the Open -> Closed change.
   // EXEMPT: mother (M-), seeds/pheno (S-) and experimental/breeding (X-) batches — they produce no
-  // sellable dry flower, so a scale check / moisture reading isn't required to close them.
+  // sellable dry flower, so these close-out records aren't required to close them.
   if(status === 'Closed' && (batchRecs[idx].status !== 'Closed')
      && !isMotherBatch(batchId) && !isSeedsBatchId(batchId) && !isExperimentalBatch(batchId)){
+    const _bidLc = (batchId||'').toString().toLowerCase();
     const _hasScale = qaScaleRecs.some(r => r.batch === batchId);
     const _hasMoist = qaMoistRecs.some(r => r.batch === batchId);
-    if(!_hasScale || !_hasMoist){
-      const _missing = [!_hasScale ? 'Scale Check' : null, !_hasMoist ? 'Flower Moisture' : null].filter(Boolean).join(' and ');
-      toast('Cannot close '+batchId+' — a '+_missing+' record (Quality Assurance) is required for this batch first.', 7000);
+    const _hasRoomClean = sanCleanRecs.some(r => ((r.batch||'').toString().toLowerCase()) === _bidLc);
+    const _hasToolClean = sanToolRecs.some(r => ((r.batch||'').toString().toLowerCase()) === _bidLc);
+    if(!_hasScale || !_hasMoist || !_hasRoomClean || !_hasToolClean){
+      const _missing = [
+        !_hasScale ? 'Scale Check (QA)' : null,
+        !_hasMoist ? 'Flower Moisture (QA)' : null,
+        !_hasRoomClean ? 'Batch Room Cleaning (Sanitation)' : null,
+        !_hasToolClean ? 'Tool Cleaning (Sanitation)' : null
+      ].filter(Boolean).join(', ');
+      toast('Cannot close '+batchId+' — the following record(s) are required for this batch first: '+_missing+'.', 8000);
       const _ss = document.getElementById('summary-status'); if(_ss) _ss.value = batchRecs[idx].status || 'Open';
       if(typeof summaryStatusChanged === 'function') summaryStatusChanged();
       return;
