@@ -5042,7 +5042,8 @@ function harvestPopulateBatches(){
     if(isBatchClosedRec(b)) return false; // closed batches never show in operational dropdowns
     // Moms toggle: hide moms when OFF, show only moms when ON.
     if(_harvestMomsOnly !== isMotherBatch(b.batchId)) return false;
-    if(isExperimentalBatch(b.batchId)) return false; // X- breeding batches don't use the Harvest flow
+    // X- breeding batches DO use the Harvest flow now — harvested like any batch, then the dried
+    // flower is wasted and the seeds recorded as a Produced lot (disposition = Seeds Harvest).
     if(!['Flower','Drying'].includes(b.plantPhase)) return false;
     // Must have at least one flower room that's still unharvested
     const rooms = Array.isArray(b.rooms) ? b.rooms.filter(r=>r!=='Veg') : [];
@@ -5310,6 +5311,15 @@ function harvestSyncDispositionOptions(){
   if(!sel) return;
   const batchId = (document.getElementById('harvest-batch-select')||{}).value || '';
   const isMom = batchId && isMotherBatch(batchId);
+  const isExp = batchId && isExperimentalBatch(batchId);
+  if(isExp){
+    // X- breeding batches: single "Seeds Harvest" disposition. Flower → drying, then it's wasted and
+    // the seeds are recorded as a Produced lot. Never sold, no pheno-hunt (that's S- / Pheno-Hunt moms).
+    sel.innerHTML = '<option value="Seeds" selected>Seeds Harvest (breeding — flower wasted, seeds recorded)</option>';
+    const wrap = document.getElementById('harvest-fresh-buyer-wrap');
+    if(wrap) wrap.style.display = 'none';
+    return;
+  }
   if(isMom){
     // Pre-select the disposition that matches THIS COHORT'S purpose — read from the most
     // recent Phase Advance tx that moved plants into the currently-selected Flower room.
@@ -5370,8 +5380,10 @@ async function harvestComplete(){
   const _disposition = (document.getElementById('harvest-disposition') || {}).value || 'Drying';
   const _isFreshSale = (_disposition === 'Fresh');
   const _isMomBatch = isMotherBatch(batch);
+  const _isExpBatch = isExperimentalBatch(batch);
   const _isMomPheno = _isMomBatch && _disposition === 'Pheno';
   const _isMomSeeds = _isMomBatch && _disposition === 'Seeds';
+  const _isExpSeeds = _isExpBatch && _disposition === 'Seeds'; // X- breeding seeds harvest
   const _freshBuyer = ((document.getElementById('harvest-fresh-buyer') || {}).value || '').trim();
   const totalNet = Math.round(bins.reduce((s,b)=>s+(b.netWeight||0),0)*1000)/1000;
   const idx = batchRecs.findIndex(r=>r.batchId===batch && !r.type);
@@ -5388,8 +5400,8 @@ async function harvestComplete(){
     ? 'Disposition: SOLD AS FRESH to processor' + (_freshBuyer ? ' ('+_freshBuyer+')' : '') + ' — no drying, no post-dry.'
     : _isMomPheno
       ? 'Disposition: PHENO HUNT — flower moves to drying for genetic evaluation. Not for sale.'
-      : _isMomSeeds
-        ? 'Disposition: SEEDS HARVEST — seeds collected for breeding; flower destroyed after seed extraction.'
+      : (_isMomSeeds || _isExpSeeds)
+        ? 'Disposition: SEEDS HARVEST — flower moves to drying; after drying, waste the flower and record the seeds as a new lot.'
         : 'Disposition: Move to Drying (normal flow).';
   if(!confirm('Complete harvest for '+batch+' / '+room+'?\nTotal: '+totalNet.toFixed(3)+' kg from '+bins.length+' bin(s), '+plantsInRoom+' plants.\n'+_confirmDispLine+'\nNo more bins can be added for this batch/room after this.')) return;
   // Track per-room harvest data (weights AND plant counts) before zeroing the live distribution.
@@ -5462,8 +5474,8 @@ async function harvestComplete(){
     ? ' — sold as fresh to processor' + (_freshBuyer ? ' ('+_freshBuyer+')' : '')
     : _isMomPheno
       ? ' — Pheno Hunt: flower → genetics library (not for sale)'
-      : _isMomSeeds
-        ? ' — Seeds Harvest: seeds collected; flower destroyed'
+      : (_isMomSeeds || _isExpSeeds)
+        ? ' — Seeds Harvest: seeds to be collected; flower to be wasted after drying'
         : '';
   const tx = {
     id: Date.now(),
@@ -5507,6 +5519,8 @@ async function harvestComplete(){
     toast('Harvest + Fresh sale complete: '+totalNet.toFixed(3)+' kg from '+room+(_freshBuyer?(' → '+_freshBuyer):'')+'.', 5500);
   } else if(_isMomPheno){
     toast('Pheno Hunt harvest complete: '+totalNet.toFixed(3)+' kg from '+room+' → drying for evaluation.', 5500);
+  } else if(_isExpSeeds){
+    toast('Seeds harvest complete for '+batch+': '+totalNet.toFixed(3)+' kg from '+room+' → drying. REMINDER — once dry: (1) log the dried flower as Dry Waste (Waste page, Trim Room), and (2) record the seeds as a new Produced lot on the Seeds page (source = '+batch+'). Then close the batch.', 10000);
   } else if(_isMomSeeds){
     toast('Seeds harvest complete: '+totalNet.toFixed(3)+' kg of breeding material from '+room+'. Log the new seed lot on the Seeds page (Acquisition Type = Produced).', 7000);
   } else if(isFinalRoom){
