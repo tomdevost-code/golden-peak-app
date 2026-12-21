@@ -16355,7 +16355,10 @@ function _qaFillBatchSel(selId, dryingOnly, regularOnly){
     return !(_hasScale && _hasMoist);
   });
   sel.innerHTML='<option value="">-- select batch --</option>'+
-    list.map(b=>'<option value="'+b.batchId+'"'+(b.batchId===cur?' selected':'')+'>'+b.batchId+(b.cultivar?' – '+b.cultivar:'')+'</option>').join('');
+    list.map(b=>{
+      const _ph=(typeof getDisplayPhase==='function')?getDisplayPhase(b):(b.plantPhase||'');
+      return '<option value="'+b.batchId+'"'+(b.batchId===cur?' selected':'')+'>'+b.batchId+(b.cultivar?' – '+b.cultivar:'')+(_ph?' · '+_ph:'')+'</option>';
+    }).join('');
 }
 // ---- Scale Check ----
 function qascaleEnter(){
