@@ -16337,7 +16337,13 @@ function _qaOpenBatches(dryingOnly, regularOnly){
 function _qaFillBatchSel(selId, dryingOnly, regularOnly){
   const sel=document.getElementById(selId); if(!sel) return;
   const cur=sel.value;
-  const list=_qaOpenBatches(dryingOnly, regularOnly);
+  // Only list batches still MISSING at least one QA record — once a batch has BOTH a Scale Check and
+  // a Flower Moisture reading it drops off both dropdowns (nothing left to log for QA close-out).
+  const list=_qaOpenBatches(dryingOnly, regularOnly).filter(b=>{
+    const _hasScale = qaScaleRecs.some(r => r.batch === b.batchId);
+    const _hasMoist = qaMoistRecs.some(r => r.batch === b.batchId);
+    return !(_hasScale && _hasMoist);
+  });
   sel.innerHTML='<option value="">-- select batch --</option>'+
     list.map(b=>'<option value="'+b.batchId+'"'+(b.batchId===cur?' selected':'')+'>'+b.batchId+(b.cultivar?' – '+b.cultivar:'')+'</option>').join('');
 }
