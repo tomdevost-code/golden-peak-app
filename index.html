@@ -16074,6 +16074,7 @@ function summaryRenderHistory(batchId){
     const isAdvance = t.txType==='Phase Advance';
     const isSold = t.txType==='Sold';
     const isHarvested = t.txType==='Harvested';
+    const isLab = t.txType==='Sent to Lab';
     let qtyDisplay;
     // Packaged phase change: show ONLY the deliverable (Sold) weight here; Retention and CoA samples
     // get their own sub-lines appended below. Detect by the row's phase being Packaged.
@@ -16103,8 +16104,15 @@ function summaryRenderHistory(batchId){
       const _w = (t.weight||0).toFixed(3) + ' kg';
       qtyDisplay = _q > 0 ? (_q + ' plants / ' + _w) : _w;
     }
+    else if(isLab){
+      // Sent to Lab: show the sample WEIGHT (kg) when present (e.g. a 0.010 kg COA/test draw), else
+      // the plant/leaf count. The balance is never affected by a lab sample.
+      const _w = parseFloat(t.weight)||0;
+      const _q = parseInt(t.qty)||0;
+      qtyDisplay = _w > 0 ? (_w.toFixed(3) + ' kg') : (_q > 0 ? (_q + ' plants') : '—');
+    }
     else qtyDisplay = (isIn?'+':'-') + t.qty;
-    const qtyColor = (isPhase || isAdvance) ? 'var(--text3)' : (isSold ? 'var(--text2)' : (isIn ? 'var(--green)' : 'var(--red)'));
+    const qtyColor = (isPhase || isAdvance) ? 'var(--text3)' : ((isSold || isLab) ? 'var(--text2)' : (isIn ? 'var(--green)' : 'var(--red)'));
     const typePillBg = isPhase ? 'var(--green-pale)' : (isAdvance ? 'var(--amber-pale)' : 'var(--bg2)');
     const typePillColor = isPhase ? 'var(--green)' : (isAdvance ? 'var(--amber)' : 'var(--text2)');
     // Phase cell: for mom batches with plants in multiple phase buckets, show the full
