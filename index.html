@@ -19192,11 +19192,14 @@ function ctlsFreshMetrics(from, to){
       if(!_inRange(cd, from, to)) return;
       let wt = (b.harvestedWeights && b.harvestedWeights[room] != null) ? (parseFloat(b.harvestedWeights[room])||0) : 0;
       if(wt <= 0){ wt = harvestRecs.filter(h => h.batch===b.batchId && h.room===room).reduce((s,h)=>s+(parseFloat(h.netWeight)||0),0); }
-      if(wt > 0) _wetRooms.push({ batch:b.batchId, room:room, date:cd, weight:wt });
+      if(wt > 0) _wetRooms.push({ batch:b.batchId, room:room, date:cd, weight:wt, ff:isFreshFrozenBatch(b.batchId) });
     });
   });
   _wetRooms.sort((a,b)=> (a.date||'').localeCompare(b.date||'') || (a.batch||'').localeCompare(b.batch||'') || (a.room||'').localeCompare(b.room||''));
   const wetTotal = _wetRooms.reduce((s,r)=> s + r.weight, 0);
+  // Loss-on-drying wet basis EXCLUDES fresh-frozen batches — they're sold fresh and never dried, so
+  // there's no post-dry weight to subtract and their wet harvest must not count as "drying loss".
+  const wetDried = _wetRooms.reduce((s,r)=> s + (r.ff ? 0 : r.weight), 0);
   // Post-drying total — sum of net container weights in the month, broken out by Sample Type.
   // Defaults missing-sampleType records (older data) to 'Sold' so totals stay correct.
   // Legacy back-entered retention samples are excluded here: they represent existing holdings onboarded
@@ -19223,7 +19226,7 @@ function ctlsFreshMetrics(from, to){
   const postDryPheno     = _pdPheno.reduce((s,p) => s + (parseFloat(p.netWeight)||0), 0);
   const postDrySampleTotal = postDryRetention + postDryCOA + postDryTesting + postDryPheno;
   // Loss on drying — difference between wet and post-dry. Negative-or-positive depending on data.
-  const lossOnDrying = (wetTotal && postDryTotal) ? (wetTotal - postDryTotal) : null;
+  const lossOnDrying = (wetDried && postDryTotal) ? (wetDried - postDryTotal) : null;
   // Lab-draw samples — portions drawn from held retention / pheno samples and sent to the lab for
   // COA / testing, recorded on the source post-dry row's labDraws[]. Keyed to the DRAW date (not the
   // sample's set-aside date), scanned across ALL post-dry rows. The source row keeps its full net
@@ -19255,7 +19258,7 @@ function ctlsFreshMetrics(from, to){
     postDryPheno, postDryPhenoDetail: _pdPheno.map(_pdD),
     postDrySampleTotal,
     labDrawWeight: labDrawWeight || null, labDrawDetail,
-    lossOnDrying, lossOnDryingDetail: (wetTotal && postDryTotal) ? ['Wet harvest: '+wetTotal.toFixed(3)+' kg', 'Post-dry total: '+postDryTotal.toFixed(3)+' kg', 'Loss = '+(wetTotal-postDryTotal).toFixed(3)+' kg'] : [],
+    lossOnDrying, lossOnDryingDetail: (wetDried && postDryTotal) ? ['Wet harvest (dried batches only, excl. fresh-frozen): '+wetDried.toFixed(3)+' kg', 'Post-dry total: '+postDryTotal.toFixed(3)+' kg', 'Loss = '+(wetDried-postDryTotal).toFixed(3)+' kg'] : [],
     soldFreshToProcessor: soldFreshToProcessor || null, soldFreshToProcessorDetail: _freshTx.map(t => t.batchId+' — '+(parseFloat(t.weight)||0).toFixed(3)+' kg'+(t.date?' · '+t.date:'')),
     freshLabSampleWeight: freshLabSampleWeight || null, freshLabSampleDetail: _freshLabTx.map(t => t.batchId+' — '+(parseFloat(t.weight)||0).toFixed(3)+' kg'+(t.labDestName?' → '+t.labDestName:'')+(t.date?' · '+t.date:''))
   };
@@ -19435,7 +19438,7 @@ function ctlsGenerateReport(){
   html += _ctlsBlock('4. Fresh Cannabis (wet)', [
     {label:'Total harvested weight (wet)', note:'sum of Harvest Log net weights', value: v(fresh.wetTotal, 'kg'), detail:fresh.wetTotalDetail},
     {label:'Post-drying total weight', note:'all containers (all sample types) + Trim Room dry waste', value: v(fresh.postDryTotal, 'kg'), detail:fresh.postDryTotalDetail},
-    {label:'Loss on drying (wet − post-dry)', value: v(fresh.lossOnDrying, 'kg'), detail:fresh.lossOnDryingDetail},
+    {label:'Loss on drying (wet − post-dry)', note:'dried batches only — excludes fresh-frozen (sold fresh, never dried)', value: v(fresh.lossOnDrying, 'kg'), detail:fresh.lossOnDryingDetail},
     {label:'Fresh cannabis sold to processor', note:'Sold tx · Sale Stage = Fresh', value: v(fresh.soldFreshToProcessor, 'kg'), detail:fresh.soldFreshToProcessorDetail},
     {label:'Fresh cannabis sent to lab (samples)', note:'Sent to Lab tx · Material = Fresh Flower', value: v(fresh.freshLabSampleWeight, 'kg'), detail:fresh.freshLabSampleDetail}
   ]);
