@@ -15990,6 +15990,22 @@ async function summaryAddTransaction(){
 // Feature flag — transaction editing (per-row Edit Qty / Phase / Date / Move / Delete under the
 // Action column) and the "Add corrective transaction" button. Set to true to re-enable both.
 const TX_EDITING_ENABLED = false;
+// Post-drying net-weight breakdown for a batch, split by sample type. Used by the transaction
+// history to show the Packaged line as the DELIVERABLE (Sold) weight only, with Retention and CoA
+// samples broken out onto their own lines. Legacy back-entered rows are excluded.
+function _pdBreakdown(batchId){
+  let sold=0, ret=0, coa=0, pheno=0;
+  postDryRecs.forEach(p=>{
+    if(!p || p.batch!==batchId || p.retLegacy) return;
+    const net = parseFloat(p.netWeight)||0;
+    const st = (p.sampleType||'Sold');
+    if(st==='Retention') ret+=net;
+    else if(st==='COA' || st==='Testing') coa+=net; // legacy Testing rolls into CoA
+    else if(st==='Pheno Samples') pheno+=net;
+    else sold+=net;
+  });
+  return { sold, ret, coa, pheno, total: sold+ret+coa+pheno };
+}
 function summaryRenderHistory(batchId){
   { const _cbtn=document.getElementById('summary-corrective-btn'); if(_cbtn) _cbtn.style.display = TX_EDITING_ENABLED ? '' : 'none'; }
   const container = document.getElementById('summary-tx-history');
@@ -16059,7 +16075,16 @@ function summaryRenderHistory(batchId){
     const isSold = t.txType==='Sold';
     const isHarvested = t.txType==='Harvested';
     let qtyDisplay;
-    if(isPhase) qtyDisplay = ((parseInt(t.qty)||0) > 0) ? ((parseInt(t.qty)||0) + ' flipped') : ((t.weight && t.weight > 0) ? (t.weight.toFixed(3) + ' kg') : '—'); // flipped-plant count on Veg→Flower, or post-dry weight on Packaged phase change
+    // Packaged phase change: show ONLY the deliverable (Sold) weight here; Retention and CoA samples
+    // get their own sub-lines appended below. Detect by the row's phase being Packaged.
+    const _isPackagedPhase = isPhase && (t.plantPhase === 'Packaged');
+    let _pkgBreak = null;
+    if(_isPackagedPhase){
+      _pkgBreak = _pdBreakdown(batchId);
+      const _deliverKg = (_pkgBreak.total > 0) ? _pkgBreak.sold : (parseFloat(t.weight)||0);
+      qtyDisplay = _deliverKg.toFixed(3) + ' kg';
+    }
+    else if(isPhase) qtyDisplay = ((parseInt(t.qty)||0) > 0) ? ((parseInt(t.qty)||0) + ' flipped') : ((t.weight && t.weight > 0) ? (t.weight.toFixed(3) + ' kg') : '—'); // flipped-plant count on Veg→Flower, or post-dry weight on Packaged phase change
     else if(isAdvance){
       // Cohort move: show qty with → arrow (no +/-, balance unchanged)
       const _q = parseInt(t.qty)||0;
@@ -16087,13 +16112,13 @@ function summaryRenderHistory(batchId){
     // stamp for non-moms and for single-phase moms.
     const _phaseCell = _momPhaseLabel || _ffFix(t.plantPhase || '—');
     const _txIdArg = "'" + String(t.id).replace(/\\/g,'\\\\').replace(/'/g,"\\'") + "'";
-    return '<tr style="border-bottom:1px solid var(--bg2);">'+
+    let _rowOut = '<tr style="border-bottom:1px solid var(--bg2);">'+
       '<td style="padding:6px 8px;font-family:var(--mono);">'+t.date+'</td>'+
       '<td style="padding:6px 8px;"><span style="font-size:11px;background:'+typePillBg+';border-radius:20px;padding:2px 8px;color:'+typePillColor+';font-weight:'+(isPhase?'600':'400')+';">'+t.txType+'</span></td>'+
       '<td style="padding:6px 8px;font-size:11px;color:var(--green);font-weight:600;">'+_phaseCell+'</td>'+
       '<td style="padding:6px 8px;text-align:right;font-family:var(--mono);font-weight:700;color:'+qtyColor+';">'+qtyDisplay+'</td>'+
       '<td style="padding:6px 8px;text-align:right;font-family:var(--mono);font-weight:600;">'+t.runningQty+'</td>'+
-      '<td style="padding:6px 8px;font-size:11px;color:var(--text3);max-width:120px;white-space:normal;">'+_ffFix(t.notes||'')+'</td>'+
+      '<td style="padding:6px 8px;font-size:11px;color:var(--text3);max-width:120px;white-space:normal;">'+_ffFix(t.notes||'')+(_isPackagedPhase&&_pkgBreak&&_pkgBreak.total>0?' (deliverable flower only)':'')+'</td>'+
       (TX_EDITING_ENABLED ? ('<td style="padding:6px 8px;text-align:center;white-space:nowrap;">'+
         '<button type="button" onclick="summaryTxEditQty('+_txIdArg+')" title="Correct the quantity on this transaction" style="font-size:11px;padding:3px 8px;margin-right:4px;border:1px solid var(--border);background:var(--bg2);border-radius:var(--radius-sm);cursor:pointer;color:var(--text2);">Edit Qty</button>'+
         '<button type="button" onclick="summaryTxEditPhase('+_txIdArg+')" title="Correct which phase this transaction counts in (Veg/Clone vs Flower for CTLS)" style="font-size:11px;padding:3px 8px;margin-right:4px;border:1px solid var(--border);background:var(--bg2);border-radius:var(--radius-sm);cursor:pointer;color:var(--text2);">Phase</button>'+
@@ -16102,6 +16127,21 @@ function summaryRenderHistory(batchId){
         '<button type="button" onclick="summaryTxDelete('+_txIdArg+')" title="Delete this transaction" style="font-size:11px;padding:3px 8px;border:1px solid var(--red);background:var(--red-pale);border-radius:var(--radius-sm);cursor:pointer;color:var(--red);">Delete</button>'+
       '</td>') : '')+
       '</tr>';
+    // Packaged line: append a Retention and/or CoA sub-line for the samples set aside (not delivered).
+    if(_isPackagedPhase && _pkgBreak){
+      const _subRow=(lbl,kg,note)=> '<tr style="border-bottom:1px solid var(--bg2);background:var(--bg2);">'+
+        '<td style="padding:5px 8px 5px 18px;font-family:var(--mono);color:var(--text3);">↳ '+t.date+'</td>'+
+        '<td style="padding:5px 8px;"><span style="font-size:11px;background:var(--card);border:1px solid var(--border);border-radius:20px;padding:2px 8px;color:var(--text2);">'+lbl+'</span></td>'+
+        '<td style="padding:5px 8px;font-size:11px;color:var(--green);font-weight:600;">'+_phaseCell+'</td>'+
+        '<td style="padding:5px 8px;text-align:right;font-family:var(--mono);font-weight:700;color:var(--text2);">'+kg.toFixed(3)+' kg</td>'+
+        '<td style="padding:5px 8px;"></td>'+
+        '<td style="padding:5px 8px;font-size:11px;color:var(--text3);">'+note+'</td>'+
+        (TX_EDITING_ENABLED?'<td></td>':'')+
+      '</tr>';
+      if(_pkgBreak.ret > 0) _rowOut += _subRow('Retention Sample', _pkgBreak.ret, 'Retention sample set aside (not delivered)');
+      if(_pkgBreak.coa > 0) _rowOut += _subRow('CoA Sample', _pkgBreak.coa, 'CoA sample set aside (not delivered)');
+    }
+    return _rowOut;
   }).join('')+'</tbody>';
   html += '</table></div>';
   container.innerHTML = html;
