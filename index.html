@@ -19950,10 +19950,36 @@ function buildSeedInvFields(rec){
   // waste natural key from a Supabase waste row (to rebuild destruction coveredKeys)
   const wasteKeyRow = w => [ (w.batch_id||'').toString().toUpperCase(), dstr(w.date), (w.room||'').toString(), (w.waste_type||'').toString(), (w.sub_category||'').toString(), (parseFloat(w.weight_kg)||0).toFixed(3), (parseInt(w.plants_destroyed)||0) ].join('|');
 
-  async function q(t){ const { data, error } = await SBC.from(t).select('*'); if(error) throw new Error(t+': '+error.message); return data||[]; }
+  // Supabase / PostgREST caps every select at 1000 rows by default. High-volume tables (ec_logs,
+  // transactions, runoff_logs, waste_records…) exceed that, so a plain select('*') silently returns
+  // only the first 1000 rows — the newest records never come back on a pull and look unsaved. Page
+  // through the whole table in 1000-row windows, ordered by id for stable paging. Tables without an
+  // 'id' column (e.g. sanitation_task_edits, keyed by template) fall back to a single plain select —
+  // they're tiny and never near the cap.
+  async function _qPaged(t, soft){
+    const PAGE = 1000;
+    try{
+      let from = 0, all = [];
+      for(;;){
+        const { data, error } = await SBC.from(t).select('*').order('id', { ascending:true }).range(from, from + PAGE - 1);
+        if(error) throw error;
+        const rows = data || [];
+        all = all.concat(rows);
+        if(rows.length < PAGE) break;
+        from += PAGE;
+      }
+      return all;
+    }catch(e){
+      // Fallback for tables without an 'id' column (or a transient order error): plain select.
+      const { data, error } = await SBC.from(t).select('*');
+      if(error){ if(soft) return []; throw new Error(t+': '+error.message); }
+      return data || [];
+    }
+  }
+  async function q(t){ return _qPaged(t, false); }
   // Soft variant — returns [] instead of throwing when a table is missing (e.g. a new QA table
   // before its migration has been run), so one absent table can't break the whole hydrate.
-  async function qSoft(t){ try{ const { data, error } = await SBC.from(t).select('*'); if(error) return []; return data||[]; }catch(_){ return []; } }
+  async function qSoft(t){ try{ return await _qPaged(t, true); }catch(_){ return []; } }
 
   const fromPhenoPlant = r => ({ id:r.id, batch:r.batch_id, plantNumber:r.plant_number, tag:r.tag||'', status:r.status||'Undecided', rating:r.rating||0, notes:r.notes||'', synced:true });
   const fromPhenoObs = r => ({ id:r.id, plantId:r.plant_id, date:dstr(r.date), grower:r.grower||'', notes:r.notes||'', vigor:r.vigor||'', structure:r.structure||'', aroma:r.aroma||'', color:r.color||'', trichomes:r.trichomes||'', synced:true });
